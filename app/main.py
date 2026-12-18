@@ -13,7 +13,7 @@ from app.db import make_pool
 from app.emails import build_mailer
 from app.errors import ApiError, api_error_handler, validation_error_handler
 from app.paystack import Paystack
-from app.routers import admin, admin_auth, admin_owner, auth, checkout, complaints, me, public, reviews, shipping
+from app.routers import admin, admin_auth, admin_ops, admin_owner, auth, checkout, complaints, me, public, reviews, shipping
 from app.storage import Storage
 
 logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(name)s: %(message)s")
@@ -60,7 +60,7 @@ def create_app() -> FastAPI:
         logging.getLogger("bams").exception("unhandled error: %s", exc)
         return JSONResponse({"error": "Something went wrong on our side. Please try again."}, status_code=500)
 
-    for module in (public, auth, me, checkout, complaints, reviews, shipping, admin_auth, admin, admin_owner):
+    for module in (public, auth, me, checkout, complaints, reviews, shipping, admin_auth, admin_ops, admin, admin_owner):
         app.include_router(module.router)
     return app
 
