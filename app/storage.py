@@ -30,8 +30,10 @@ class Storage:
                 headers={"Content-Type": content_type, "x-upsert": "false"},
             )
         except httpx.HTTPError as exc:
+            print(f"[storage] upload unreachable ({bucket}/{path}): {exc!r}", flush=True)
             raise ApiError(502, "Image storage is unreachable. Please try again.") from exc
         if res.status_code not in (200, 201):
+            print(f"[storage] upload rejected ({bucket}/{path}): {res.status_code} {res.text}", flush=True)
             raise ApiError(502, "Image storage rejected the upload. Please try again.")
         return self.public_url(bucket, path)
 
