@@ -1,5 +1,5 @@
 """Public store endpoints: settings, categories, products, newsletter."""
-from fastapi import APIRouter, Depends
+from fastapi import APIRouter, Depends, Query
 from psycopg import Connection
 
 from app.deps import get_db
@@ -8,6 +8,7 @@ from app.ratelimit import limit
 from app.schemas import EmailIn
 from app.services.catalog import serialize_category, serialize_products
 from app.services.pricing import load_settings
+from app.services.search import search_categories, search_products
 
 router = APIRouter()
 
@@ -54,6 +55,58 @@ def products(category: str | None = None, conn: Connection = Depends(get_db)):
             (category,),
         )
     return _visible_products(conn)
+
+
+@router.get("/products/search")
+def search(
+    q: str | None = None,
+    category: str | None = None,
+    sort: str = "featured",
+    page: int = Query(1, ge=1, le=10_000),
+    limit: int = Query(12, ge=1, le=48),
+    minPrice: int | None = Query(None, ge=0),
+    maxPrice: int | None = Query(None, ge=0),
+    inStock: bool = False,
+    conn: Connection = Depends(get_db),
+):
+    rows, total = search_products(conn, q=q, category_slug=category, sort=sort, page=page, limit=limit,
+                                  min_price=minPrice, max_price=maxPrice, in_stock=inStock)
+    cats = search_categories(conn, q)
+    return {
+        "products": serialize_products(conn, rows),
+        "total": total,
+        "hasMore": page * limit < total,
+        "categories": [serialize_category(c, int(c["product_count"])) for c in cats],
+    }
+
+
+@router.get("/categories/{slug}/products")
+def category_products(
+    slug: str,
+    sort: str = "featured",
+    page: int = Query(1, ge=1, le=10_000),
+    limit: int = Query(12, ge=1, le=48),
+    minPrice: int | None = Query(None, ge=0),
+    maxPrice: int | None = Query(None, ge=0),
+    inStock: bool = False,
+    conn: Connection = Depends(get_db),
+):
+    cat = conn.execute(
+        """select c.*, (select count(*) from product_categories pc join products p on p.id = pc.product_id
+                        where pc.category_id = c.id and p.visible) as product_count
+           from categories c where c.slug = %s and c.visible = true""",
+        (slug,),
+    ).fetchone()
+    if not cat:
+        raise ApiError(404, "Category not found.")
+    rows, total = search_products(conn, category_slug=slug, sort=sort, page=page, limit=limit,
+                                  min_price=minPrice, max_price=maxPrice, in_stock=inStock)
+    return {
+        "category": serialize_category(cat, int(cat["product_count"])),
+        "products": serialize_products(conn, rows),
+        "total": total,
+        "hasMore": page * limit < total,
+    }
 
 
 @router.get("/products/new")
