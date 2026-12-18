@@ -169,16 +169,25 @@ def failed(body: AbandonedIn, conn: Connection = Depends(get_db)):
 
 
 @router.get("/orders/track/{order_number}")
-def track_order(order_number: str, token: str = "", conn: Connection = Depends(get_db)):
+def track_order(order_number: str, token: str = "", email: str = "", conn: Connection = Depends(get_db)):
+    """Guests look up an order with the tracking token from the confirmation page, or with the
+    order number and the email used at checkout. Both return the same limited view."""
     from app.security import hash_token
 
     row = conn.execute("select * from orders where order_number = %s", (order_number,)).fetchone()
-    if not row or not row["guest_token_hash"] or not token:
-        raise ApiError(404, "We could not find that order. Check the link from your confirmation email.")
-    if not hmac.compare_digest(row["guest_token_hash"], hash_token(token)):
-        raise ApiError(404, "We could not find that order. Check the link from your confirmation email.")
+    not_found = ApiError(404, "We could not find that order. Check the link from your confirmation email, "
+                              "or the order number and email you used.")
+    if not row:
+        raise not_found
+    if token:
+        if not row["guest_token_hash"] or not hmac.compare_digest(row["guest_token_hash"], hash_token(token)):
+            raise not_found
+    elif email:
+        if (row["email"] or "").lower() != email.strip().lower():
+            raise not_found
+    else:
+        raise not_found
     full = serialize_order(conn, row)
-    # Guests see the status and items only, not contact details or internal notes.
     public = {k: full[k] for k in (
         "orderNumber", "status", "deliveryType", "deliveryZone", "subtotalNaira", "discountNaira",
         "deliveryFeeNaira", "paystackFeeNaira", "totalNaira", "shippingCourier", "trackingNote",
