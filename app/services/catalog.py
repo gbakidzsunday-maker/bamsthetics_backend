@@ -99,6 +99,7 @@ def serialize_products(conn: Connection, rows: list[dict]) -> list[dict]:
 
 def serialize_category(row: dict, product_count: int = 0) -> dict:
     return {
+        "id": str(row["id"]),
         "slug": row["slug"],
         "name": row["name"],
         "description": row["description"],
@@ -110,6 +111,30 @@ def serialize_category(row: dict, product_count: int = 0) -> dict:
     }
 
 
+def _customer_timeline(conn: Connection, order: dict) -> list[dict]:
+    """The four steps the customer sees, dated from the status history where known."""
+    hist = conn.execute(
+        "select to_status, created_at from order_status_history where order_id = %s order by created_at",
+        (order["id"],),
+    ).fetchall()
+    first_at = {}
+    for h in hist:
+        first_at.setdefault(h["to_status"], h["created_at"].isoformat())
+    status = order["status"]
+    steps = [
+        ("Paid", ["Paid", "Processing", "Shipped", "Ready for pickup", "Delivered"]),
+        ("Processing", ["Processing", "Shipped", "Ready for pickup", "Delivered"]),
+        ("Shipped", ["Shipped", "Ready for pickup", "Delivered"]),
+        ("Delivered", ["Delivered"]),
+    ]
+    out = []
+    for label, done_statuses in steps:
+        completed = status in done_statuses
+        date = first_at.get(label) or (order["created_at"].isoformat() if label == "Paid" else None)
+        out.append({"label": label, "completed": completed, "date": date if completed else None})
+    return out
+
+
 def serialize_order(conn: Connection, order: dict) -> dict:
     items = conn.execute(
         "select * from order_items where order_id = %s order by product_name", (order["id"],)
@@ -117,6 +142,9 @@ def serialize_order(conn: Connection, order: dict) -> dict:
     return {
         "id": str(order["id"]),
         "orderNumber": order["order_number"],
+        "reference": order["reference"],
+        "userId": str(order["customer_id"]) if order["customer_id"] else None,
+        "paystackVerified": bool(order["paystack_verified"]),
         "status": order["status"],
         "customerName": order["customer_name"],
         "email": order["email"],
@@ -125,6 +153,7 @@ def serialize_order(conn: Connection, order: dict) -> dict:
         "recipientPhone": order["recipient_phone"] or "",
         "deliveryType": order["delivery_type"],
         "deliveryZone": order["delivery_zone_name"],
+        "deliveryZoneName": order["delivery_zone_name"],
         "address": order["address"],
         "note": order["note"],
         "subtotalNaira": order["subtotal_naira"],
@@ -138,10 +167,20 @@ def serialize_order(conn: Connection, order: dict) -> dict:
         "channel": order["channel"],
         "shippingCourier": order["shipping_courier"] or "",
         "trackingNote": order["tracking_note"] or "",
+        "shippingDetails": {
+            "courier": order["shipping_courier"] or "",
+            "trackingNote": order["tracking_note"] or "",
+            "shippedAt": order["shipped_at"].isoformat() if order["shipped_at"] else None,
+            "deliveredAt": order["delivered_at"].isoformat() if order["delivered_at"] else None,
+        },
+        "timeline": _customer_timeline(conn, order),
         "cancelRequested": bool(order["cancel_requested"]),
         "createdAt": order["created_at"].isoformat(),
         "items": [
             {
+                "productId": str(i["product_id"]) if i["product_id"] else "",
+                "name": i["product_name"],
+                "variant": i["variant_label"],
                 "productName": i["product_name"],
                 "variantLabel": i["variant_label"],
                 "quantity": i["quantity"],
@@ -152,3 +191,63 @@ def serialize_order(conn: Connection, order: dict) -> dict:
             for i in items
         ],
     }
+
+
+def _email_status(conn: Connection, order_id) -> list[dict]:
+    rows = conn.execute(
+        """select kind, delivery_status, attempts, sent_at, subject, body_text from email_log
+           where order_id = %s order by sent_at desc limit 30""",
+        (order_id,),
+    ).fetchall()
+    return [
+        {
+            "status": r["kind"] or "",
+            "deliveryStatus": r["delivery_status"],
+            "attempts": r["attempts"],
+            "sentAt": r["sent_at"].isoformat(),
+            "subject": r["subject"],
+            "message": r["body_text"] or "",
+        }
+        for r in rows
+    ]
+
+
+def serialize_order_admin(conn: Connection, order: dict) -> dict:
+    """Everything the admin order screens need. Never send this shape to customers:
+    it includes private notes and the internal email log."""
+    base = serialize_order(conn, order)
+    history = conn.execute(
+        """select h.*, exists (
+               select 1 from email_log e where e.order_id = h.order_id
+                 and e.kind = 'status_update' and e.sent_at >= h.created_at) as email_sent
+           from order_status_history h where h.order_id = %s order by h.created_at""",
+        (order["id"],),
+    ).fetchall()
+    notes = conn.execute(
+        "select * from order_private_notes where order_id = %s order by created_at", (order["id"],)
+    ).fetchall()
+    base["statusHistory"] = [
+        {
+            "id": str(h["id"]),
+            "fromStatus": h["from_status"] or "",
+            "toStatus": h["to_status"],
+            "changedBy": h["changed_by"],
+            "reason": h["reason"] or "",
+            "publicMessage": h["public_message"] or "",
+            "emailSent": bool(h["email_sent"]),
+            "createdAt": h["created_at"].isoformat(),
+        }
+        for h in history
+    ]
+    base["privateNotes"] = [
+        {"id": str(n["id"]), "author": n["author"], "text": n["text"], "createdAt": n["created_at"].isoformat()}
+        for n in notes
+    ]
+    base["shippingDetails"] = {
+        "courier": order["shipping_courier"] or "",
+        "trackingNote": order["tracking_note"] or "",
+        "shippedAt": order["shipped_at"].isoformat() if order["shipped_at"] else None,
+        "deliveredAt": order["delivered_at"].isoformat() if order["delivered_at"] else None,
+    }
+    base["emailLog"] = _email_status(conn, order["id"])
+    return base
