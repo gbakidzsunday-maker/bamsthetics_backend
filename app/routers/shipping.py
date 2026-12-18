@@ -87,7 +87,16 @@ def _response(conn: Connection, location_id: str) -> dict:
 
 @router.get("/shipping-locations")
 def public_locations(conn: Connection = Depends(get_db)):
-    return {"locations": _list(conn, only_active=True)}
+    pickup = conn.execute("select * from delivery_zones where id = 'abeokuta-pickup'").fetchone()
+    return {
+        "locations": _list(conn, only_active=True),
+        "pickup": {
+            "name": pickup["name"] if pickup else "Pickup",
+            "area": pickup["area"] if pickup else "",
+            "eta": pickup["eta"] if pickup else "",
+            "feeNaira": 0,
+        },
+    }
 
 
 @router.get("/admin/shipping-locations")
