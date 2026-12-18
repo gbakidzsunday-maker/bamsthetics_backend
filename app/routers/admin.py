@@ -11,7 +11,7 @@ from app.emails import deliver, status_update
 from app.errors import ApiError
 from app.images import inspect_image
 from app.schemas import CategoryIn, OrderStatusIn, ProductIn, ORDER_STATUSES
-from app.services.catalog import serialize_category, serialize_order, serialize_products
+from app.services.catalog import serialize_category, serialize_order, serialize_order_admin, serialize_products
 from app.services.pricing import _parse_uuid
 from app.storage import Storage
 
@@ -249,7 +249,7 @@ def list_orders(status: str | None = None, admin: dict = Depends(get_admin), con
         rows = conn.execute("select * from orders where status = %s order by created_at desc limit 300", (status,)).fetchall()
     else:
         rows = conn.execute("select * from orders order by created_at desc limit 300").fetchall()
-    return {"orders": [serialize_order(conn, r) for r in rows]}
+    return {"orders": [serialize_order_admin(conn, r) for r in rows]}
 
 
 @router.post("/orders/{order_number}/status")
@@ -282,10 +282,10 @@ def change_status(order_number: str, body: OrderStatusIn, admin: dict = Depends(
                     kind="status_update", order_id=order["id"])
     _audit(conn, admin, "order_status", f"{order_number} -> {body.status}")
     order = conn.execute("select * from orders where id = %s", (order["id"],)).fetchone()
-    return {"order": serialize_order(conn, order)}
+    return {"order": serialize_order_admin(conn, order)}
 
 
-# ---------- newsletter, discounts, activity ----------
+# ---------- newsletter, activity ----------
 
 @router.get("/newsletter")
 def newsletter(admin: dict = Depends(get_admin), conn: Connection = Depends(get_db)):
@@ -293,23 +293,6 @@ def newsletter(admin: dict = Depends(get_admin), conn: Connection = Depends(get_
         "select email, created_at from newsletter_subscribers where unsubscribed = false order by created_at desc"
     ).fetchall()
     return {"subscribers": [{"email": r["email"], "subscribedAt": r["created_at"].isoformat()} for r in rows]}
-
-
-@router.get("/discounts")
-def list_discounts(admin: dict = Depends(get_admin), conn: Connection = Depends(get_db)):
-    rows = conn.execute("select * from discount_codes order by created_at desc").fetchall()
-    return {"discounts": [_discount_json(r) for r in rows]}
-
-
-def _discount_json(r: dict) -> dict:
-    return {
-        "code": r["code"], "type": r["type"], "value": r["value"],
-        "minSubtotalNaira": r["min_subtotal_naira"], "label": r["label"],
-        "active": bool(r["active"]), "maxUses": r["max_uses"],
-        "oneUsePerCustomer": bool(r["one_use_per_customer"]), "usesCount": r["uses_count"],
-        "startsAt": r["starts_at"].isoformat() if r["starts_at"] else None,
-        "endsAt": r["ends_at"].isoformat() if r["ends_at"] else None,
-    }
 
 
 @router.get("/activity")
