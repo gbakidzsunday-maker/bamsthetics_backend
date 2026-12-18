@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import re
+from datetime import datetime
 
 from pydantic import BaseModel, ConfigDict, Field, field_validator
 from pydantic.alias_generators import to_camel
@@ -347,3 +348,55 @@ class ShippingLocationIn(Body):
     priority: int = Field(default=100, ge=0, le=1000)
     active: bool = True
     bands: list[ShippingBandIn] = Field(min_length=1, max_length=10)
+
+
+class OrderNoteIn(Body):
+    text: str = Field(min_length=1, max_length=1000)
+
+
+class ComplaintAdminReplyIn(Body):
+    text: str = Field(min_length=1, max_length=2000)
+    status: str | None = Field(default=None, pattern=r"^(Received|In review|Awaiting your reply|Resolved|Closed)$")
+    order_number: str | None = Field(default=None, max_length=40)
+
+
+class OrdersBulkIn(Body):
+    order_ids: list[str] = Field(min_length=1, max_length=200)  # order numbers, as the admin list selects them
+    status: str = Field(min_length=3, max_length=40)
+    courier: str = Field(default="", max_length=80)
+    tracking_note: str = Field(default="", max_length=200)
+    send_email: bool = True
+
+
+class ProductsBulkIn(Body):
+    product_ids: list[str] = Field(min_length=1, max_length=300)
+    action: str = Field(pattern=r"^(hide|show|sold_out|change_category|add_to_category)$")
+    category_slug: str | None = Field(default=None, max_length=60)
+
+
+class CategoryAssignIn(Body):
+    product_ids: list[str] = Field(min_length=1, max_length=300)
+    mode: str = Field(default="move", pattern=r"^(move|add)$")
+
+
+class ReorderIn(Body):
+    ordered_ids: list[str] = Field(min_length=1, max_length=200)
+
+
+class DiscountCreateIn(Body):
+    code: str = Field(min_length=3, max_length=40, pattern=r"^[A-Za-z0-9_-]+$")
+    type: str = Field(pattern=r"^(percent|fixed|free_delivery)$")
+    value: int = Field(default=0, ge=0, le=1_000_000)
+    free_delivery: bool = False
+    min_subtotal_naira: int = Field(default=0, ge=0, le=10_000_000)
+    starts_at: datetime | None = None
+    ends_at: datetime | None = None
+    max_uses: int | None = Field(default=None, ge=1, le=1_000_000)
+    one_use_per_customer: bool = False
+    label: str = Field(default="", max_length=120)
+
+
+class DiscountUpdateIn(Body):
+    active: bool | None = None
+    label: str | None = Field(default=None, max_length=120)
+    max_uses: int | None = Field(default=None, ge=1, le=1_000_000)
