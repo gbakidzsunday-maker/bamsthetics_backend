@@ -31,7 +31,7 @@ def truncate_all(conn: Connection) -> None:
     conn.execute(
         """
         truncate table
-          activity_log, complaint_messages, complaints, reviews, transactions,
+          activity_log, complaint_messages, complaints, reviews, transactions, order_private_notes,
           email_log, order_status_history, order_items, orders, discount_redemptions,
           newsletter_subscribers, product_option_variants, product_option_groups,
           product_simple_variants, product_categories, products, categories, shipping_rate_bands,
