@@ -9,7 +9,7 @@ from psycopg import Connection
 
 from app.emails import Mailer
 from app.errors import ApiError
-from app.paystack import Paystack
+from app.flutterwave import Flutterwave
 from app.security import ADMIN_COOKIE, SESSION_COOKIE, hash_token
 from app.storage import Storage
 
@@ -28,8 +28,8 @@ def get_storage(request: Request) -> Storage:
     return request.app.state.storage
 
 
-def get_paystack(request: Request) -> Paystack:
-    return request.app.state.paystack
+def get_flutterwave(request: Request) -> Flutterwave:
+    return request.app.state.flutterwave
 
 
 def _subject_id(conn: Connection, token: str | None, column: str) -> str | None:
