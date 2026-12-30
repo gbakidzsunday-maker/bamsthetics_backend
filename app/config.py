@@ -18,8 +18,10 @@ class Settings(BaseSettings):
     supabase_bucket_store: str = "store-images"
     supabase_bucket_complaints: str = "complaint-photos"
 
-    paystack_secret_key: str = ""
-    paystack_base_url: str = "https://api.paystack.co"
+    flutterwave_secret_key: str = ""
+    # Webhook secret: Flutterwave sends it back in the verif-hash header.
+    flutterwave_secret_hash: str = ""
+    flutterwave_base_url: str = "https://api.flutterwave.com/v3"
 
     # Google Apps Script web app that sends the email (see apps_script/Code.gs)
     apps_script_url: str = ""
