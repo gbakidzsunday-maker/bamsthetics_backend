@@ -138,6 +138,8 @@ class ValidateIn(Body):
 
 class VerifyIn(Body):
     reference: str = Field(min_length=3, max_length=100)
+    # Flutterwave transaction id, returned to the browser by the inline checkout.
+    transaction_id: str = Field(min_length=1, max_length=40)
     items: list[ItemIn] = Field(min_length=1, max_length=40)
     customer_name: str = Field(min_length=2, max_length=120)
     email: str
