@@ -187,7 +187,7 @@ def test_order_records_its_shipping_weight(shop, client, app):
     pid = add_product(shop["admin"], upload_photo(shop["admin"]).json()["url"], weight=1800)
     q = quote(client, pid, qty=1, city="Abeokuta", state="Ogun", variant="").json()
     ref = "PSK_weight"
-    app.state.paystack.payments[ref] = paid(q["totalNaira"])
+    app.state.flutterwave.payments[ref] = paid(q["totalNaira"])
     body = verify_body(ref, pid, items=[{"productId": pid, "variant": "", "quantity": 1}])
     order = client.post("/checkout/verify", json=body).json()["order"]
     assert order["shippingWeightGrams"] == 1800
