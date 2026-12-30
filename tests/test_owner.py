@@ -97,7 +97,7 @@ def test_settings_change_affects_checkout_fee(shop, client):
 
 def _paid_order(client, app, shop, ref):
     total = expected_total(12000, 1500)
-    app.state.paystack.payments[ref] = paid(total)
+    app.state.flutterwave.payments[ref] = paid(total)
     order = client.post("/checkout/verify", json=verify_body(ref, shop["product_id"])).json()
     return order["order"], order["transaction"], total
 
@@ -107,7 +107,7 @@ def test_full_refund_marks_order_and_payment_refunded(client, app, shop):
     res = shop["admin"].post(f"/admin/transactions/{txn['id']}/refund", json={"reason": "Damaged"})
     assert res.status_code == 200, res.text
     assert res.json()["transaction"]["status"] == "Refunded"
-    assert app.state.paystack.refunds == [("PSK_refund_full", total * 100)]
+    assert app.state.flutterwave.refunds == [("PSK_refund_full", total)]
     orders = shop["admin"].get("/admin/orders").json()["orders"]
     assert orders[0]["status"] == "Refunded" and orders[0]["refundedNaira"] == total
     assert any(m["to"] == "ada@example.com" and "refund" in m["subject"].lower() for m in app.state.mailer.outbox)
@@ -128,7 +128,7 @@ def test_partial_refund_then_no_more_than_remaining(client, app, shop):
 
 def test_refund_failure_at_paystack_changes_nothing(client, app, shop):
     order, txn, _ = _paid_order(client, app, shop, "PSK_refund_fail")
-    app.state.paystack.refund_error = "Insufficient balance"
+    app.state.flutterwave.refund_error = "Insufficient balance"
     res = shop["admin"].post(f"/admin/transactions/{txn['id']}/refund", json={})
     assert res.status_code == 502
     listed = shop["admin"].get("/admin/transactions").json()["transactions"][0]
@@ -143,10 +143,20 @@ def test_staff_cannot_refund(shop, app, make_client):
 
 
 def test_failed_payment_cannot_be_refunded(shop, app):
-    app.state.paystack.payments["PSK_nope"] = paid(100)
+    app.state.flutterwave.payments["PSK_nope"] = paid(100)
     from app.services.checkout import record_transaction
     with app.state.pool.connection() as conn:
         row = record_transaction(conn, reference="PSK_failed_txn", email="a@b.co", amount_naira=100,
-                                 status="Failed", channel="card", paystack_id="1")
+                                 status="Failed", channel="card", provider_id="1")
     res = shop["admin"].post(f"/admin/transactions/{row['id']}/refund", json={})
     assert res.status_code == 409
+
+
+def test_paystack_payment_is_not_refunded_through_flutterwave(shop, app):
+    with app.state.pool.connection() as conn:
+        conn.execute("""insert into transactions (reference, customer_email, amount_naira, status, channel, provider_id, provider)
+                        values ('PSK_legacy', 'a@b.co', 5000, 'Successful', 'Card', '999', 'paystack')""")
+        row = conn.execute("select id from transactions where reference = 'PSK_legacy'").fetchone()
+    res = shop["admin"].post(f"/admin/transactions/{row['id']}/refund", json={})
+    assert res.status_code == 409 and "Paystack dashboard" in res.json()["error"]
+    assert app.state.flutterwave.refunds == []
