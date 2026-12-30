@@ -5,10 +5,10 @@ from fastapi import APIRouter, Depends
 from psycopg import Connection
 from psycopg import errors as pg_errors
 
-from app.deps import get_db, get_mailer, get_owner, get_paystack
+from app.deps import get_db, get_flutterwave, get_mailer, get_owner
 from app.emails import deliver
 from app.errors import ApiError
-from app.paystack import Paystack
+from app.flutterwave import Flutterwave
 from app.schemas import RefundIn, SettingsIn, StaffCreateIn, StaffUpdateIn
 from app.security import hash_password
 from app.services.checkout import transaction_json
@@ -116,11 +116,13 @@ def list_transactions(admin: dict = Depends(get_owner), conn: Connection = Depen
 
 @router.post("/admin/transactions/{txn_id}/refund")
 def refund(txn_id: str, body: RefundIn, admin: dict = Depends(get_owner), conn: Connection = Depends(get_db),
-           paystack: Paystack = Depends(get_paystack), mailer=Depends(get_mailer)):
+           flutterwave: Flutterwave = Depends(get_flutterwave), mailer=Depends(get_mailer)):
     tid = _parse_uuid(txn_id) or NOT_FOUND
     txn = conn.execute("select * from transactions where id = %s", (tid,)).fetchone()
     if not txn:
         raise ApiError(404, "Transaction not found.")
+    if txn["provider"] != "flutterwave":
+        raise ApiError(409, "This payment was taken through Paystack. Refund it from the Paystack dashboard.")
     if txn["status"] not in ("Successful", "Refunded"):
         raise ApiError(409, "Only successful payments can be refunded.")
     remaining = txn["amount_naira"] - txn["refunded_naira"]
@@ -130,7 +132,7 @@ def refund(txn_id: str, body: RefundIn, admin: dict = Depends(get_owner), conn: 
     if amount > remaining:
         raise ApiError(400, f"Only NGN {remaining:,} can still be refunded on this payment.")
 
-    data = paystack.refund(txn["reference"], amount * 100)  # raises ApiError if Paystack refuses
+    data = flutterwave.refund(txn["provider_id"], amount)  # raises ApiError if Flutterwave refuses
     refund_ref = str(data.get("id") or data.get("transaction") or "")
     full = txn["refunded_naira"] + amount >= txn["amount_naira"]
     conn.execute(
