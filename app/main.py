@@ -12,7 +12,7 @@ from app.config import get_settings
 from app.db import make_pool
 from app.emails import build_mailer
 from app.errors import ApiError, api_error_handler, validation_error_handler
-from app.paystack import Paystack
+from app.flutterwave import Flutterwave
 from app.routers import admin, admin_auth, admin_ops, admin_owner, auth, checkout, complaints, me, public, reviews, shipping
 from app.storage import Storage
 
@@ -29,7 +29,7 @@ def create_app() -> FastAPI:
         app.state.pool = pool
         app.state.mailer = build_mailer(settings)
         app.state.storage = Storage(settings.supabase_url, settings.supabase_service_role_key)
-        app.state.paystack = Paystack(settings.paystack_secret_key, settings.paystack_base_url)
+        app.state.flutterwave = Flutterwave(settings.flutterwave_secret_key, settings.flutterwave_base_url)
         try:
             yield
         finally:
