@@ -1,6 +1,6 @@
 # Bamsthetics.ng — Backend
 
-FastAPI + Supabase Postgres + Supabase Storage + Paystack. Email goes through a Google Apps Script web app.
+FastAPI + Supabase Postgres + Supabase Storage + Flutterwave. Email goes through a Google Apps Script web app.
 
 ## What is included
 
@@ -9,7 +9,7 @@ FastAPI + Supabase Postgres + Supabase Storage + Paystack. Email goes through a 
 | Store | `/health`, `/store-config`, `/categories`, `/products`, `/products/new`, `/products/bestsellers`, `/products/random`, `/products/{id}`, `/newsletter` |
 | Customer auth | `/auth/register`, `/auth/login`, `/auth/logout`, `/auth/logout-all`, `/auth/confirm-email`, `/auth/forgot-password`, `/auth/reset-password` |
 | Account | `/me` (GET/PUT/DELETE), `/me/confirm-email`, `/me/change-password`, `/me/settings`, `/me/addresses…`, `/me/wishlist…`, `/me/orders…`, `/me/transactions`, `/me/complaints…` |
-| Checkout | `/checkout/promo`, `/checkout/validate`, `/checkout/verify`, `/transactions/abandoned`, `/transactions/failed`, `/orders/track/{number}`, `/webhooks/paystack` |
+| Checkout | `/checkout/promo`, `/checkout/validate`, `/checkout/verify`, `/transactions/abandoned`, `/transactions/failed`, `/orders/track/{number}`, `/webhooks/flutterwave` |
 | Complaints | `/complaints`, `/uploads` |
 | Admin sign-in | `/admin/setup`, `/admin/login` (password + emailed code), `/admin/login/verify-2fa`, `/admin/auth-status`, `/admin/logout` |
 | Reviews | `/products/{id}/reviews` (GET approved, POST after delivery), `/admin/reviews`, `/admin/reviews/{id}` (approve, hide, reply) |
@@ -34,7 +34,7 @@ Seeded locations reproduce the original flat fees (Within Abeokuta, Ogun State E
 
 ## Refunds
 
-`POST /admin/transactions/{id}/refund` calls Paystack's refund API first. The local records (payment, order, history) change only after Paystack accepts the refund. Refunds can be partial (`amountNaira`) or full. The customer is emailed.
+`POST /admin/transactions/{id}/refund` calls Flutterwave's refund API first. The local records (payment, order, history) change only after Flutterwave accepts the refund. Payments taken through Paystack before the switch (`provider = 'paystack'`) cannot be refunded here; refund them in the Paystack dashboard. Refunds can be partial (`amountNaira`) or full. The customer is emailed.
 
 ## Reviews
 
@@ -95,7 +95,7 @@ pytest
 
 What the tests cover:
 
-- **Money**: the Paystack fee matches the frontend's `calculatePaystackFee` on 16 sample amounts; zone and phone rules.
+- **Money**: the processing fee matches the frontend's `calculatePaystackFee` on 16 sample amounts; zone and phone rules.
 - **Checkout**: totals are recalculated on the server, promo codes (including one-use), stock checks, idempotent verification, amount mismatch, failed payments, a stock sell-out during payment (the payment is kept and the order is refused), webhooks with signature checks, guest tracking.
 - **Auth**: register, verify email, login, logout, password reset (single use, expiry), email-change confirmation, generic messages that do not reveal accounts.
 - **Admin**: one-time owner setup, password plus emailed code, lock after 5 wrong codes, image uploads checked by content, product and category CRUD, option-variant stability, storage cleanup on delete.
@@ -103,7 +103,7 @@ What the tests cover:
 - **Rate limits** on login.
 - **Reviews**: delivered-order rule, one per order, approval updates the average.
 - **Shipping**: location matching order, weight bands and their limits, weight summed over lines, pickup is free, validation of bands, deleting a location, unserved addresses.
-- **Owner**: staff permissions, self-demotion guard, sign-out on disable, settings validation, zone fee changes reaching checkout, full and partial refunds, Paystack refusal leaves records unchanged.
+- **Owner**: staff permissions, self-demotion guard, sign-out on disable, settings validation, zone fee changes reaching checkout, full and partial refunds, Flutterwave refusal leaves records unchanged; a payment for another order's reference is rejected; Paystack-era payments are not refunded here.
 - **Jobs**: expired sessions and tokens, email retry limit, paid-without-order flag, orphan image cleanup that keeps used and recent files.
 
 ## Project layout
@@ -122,8 +122,8 @@ app/
   security.py      Argon2 passwords, HMAC token hashing, cookies
   emails.py        Apps Script sender, outbox for tests, email templates
   storage.py       Supabase Storage REST client
-  paystack.py      transaction verify and webhook signature
-  fees.py          Paystack fee rule (matches the frontend)
+  flutterwave.py   transaction verify, refund and webhook signature
+  fees.py          processing fee rule (matches the frontend)
   images.py        image type/size checks, metadata stripped
   ratelimit.py     per-IP sliding window
   schemas.py       request bodies (camelCase on the wire)
@@ -133,8 +133,10 @@ app/
 migrations/0001_init.sql
 migrations/0002_ops.sql
 migrations/0003_shipping.sql
+migrations/0004_admin_ops.sql
+migrations/0005_flutterwave.sql
 apps_script/Code.gs
-tests/             153 tests, real Postgres, fakes for Paystack/Storage/email
+tests/             180 tests, real Postgres, fakes for Flutterwave/Storage/email
 ```
 
 ## Docker
@@ -179,9 +181,9 @@ Notes:
 
 - Build: `pip install -r requirements.txt`
 - Start: `uvicorn app.main:app --host 0.0.0.0 --port $PORT`
-- Python 3.12. Set every variable from `.env.example`, with live Paystack keys and `APP_ENV=production`.
+- Python 3.12. Set every variable from `.env.example`, with live Flutterwave keys (`FLUTTERWAVE_SECRET_KEY`, `FLUTTERWAVE_SECRET_HASH`) and `APP_ENV=production`.
 - `FRONTEND_URLS` = your Vercel domains. `COOKIE_SECURE=true`, `COOKIE_SAMESITE=none`.
-- Paystack dashboard → webhook URL: `https://<api>/webhooks/paystack`.
+- Flutterwave dashboard → Settings → Webhooks: URL `https://<api>/webhooks/flutterwave`, and the secret hash set as `FLUTTERWAVE_SECRET_HASH`.
 - Vercel frontend: set `VITE_API_BASE_URL` to the Render URL and redeploy.
 
 ## Known differences from BACKEND_DOCUMENTATION.md
