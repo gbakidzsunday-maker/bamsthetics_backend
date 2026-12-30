@@ -115,9 +115,10 @@ def expected_total(subtotal, delivery_fee, discount=0, free_delivery=False):
     })
 
 
-def verify_body(reference, product_id, **extra):
+def verify_body(reference, product_id, transaction_id="1", **extra):
     body = {
         "reference": reference,
+        "transactionId": transaction_id,
         "items": [item(product_id)],
         "customerName": "Ada Lovelace",
         "email": "ada@example.com",
