@@ -1,6 +1,6 @@
 """Test setup.
 
-Tests run against a real Postgres database (TEST_DATABASE_URL). Paystack, Supabase Storage
+Tests run against a real Postgres database (TEST_DATABASE_URL). Flutterwave, Supabase Storage
 and the email sender are replaced with fakes so no test talks to the internet.
 """
 import os
@@ -18,7 +18,8 @@ os.environ.update({
     "STORE_NOTIFY_EMAIL": "owner@bamsthetics.test",
     "SUPABASE_URL": "https://supa.test",
     "SUPABASE_SERVICE_ROLE_KEY": "service-key",
-    "PAYSTACK_SECRET_KEY": "sk_test_unit",
+    "FLUTTERWAVE_SECRET_KEY": "FLWSECK_TEST-unit",
+    "FLUTTERWAVE_SECRET_HASH": "test-verif-hash",
 })
 
 import json  # noqa: E402
@@ -41,37 +42,48 @@ from tests.helpers import admin_login, product_payload, setup_admin, upload_phot
 MIGRATIONS = sorted((pathlib.Path(__file__).resolve().parent.parent / "migrations").glob("*.sql"))
 
 
-class FakePaystack:
-    """Stands in for Paystack. Tests add entries to `payments` keyed by reference."""
+class FakeFlutterwave:
+    """Stands in for Flutterwave. Tests add entries to `payments` keyed by reference (tx_ref).
+
+    Verify and refund take Flutterwave's transaction id, which is the payment's `id` as a string.
+    """
 
     def __init__(self):
         self.payments: dict[str, dict] = {}
-        self.calls: list[str] = []
+        self.calls: list[str] = []  # references verified
         self.refunds: list[tuple] = []
         self.refund_error: str | None = None
         self.on_verify = None  # optional callback, used to simulate races
 
-    def refund(self, reference: str, amount_kobo=None) -> dict:
-        if self.refund_error:
-            from app.errors import ApiError as _E
-            raise _E(502, self.refund_error)
-        if reference not in self.payments:
-            from app.errors import ApiError as _E
-            raise _E(502, "Paystack did not accept the refund.")
-        self.refunds.append((reference, amount_kobo))
-        return {"id": 555 + len(self.refunds), "transaction": reference, "amount": amount_kobo}
+    def _ref_for_id(self, transaction_id) -> str | None:
+        for ref, pay in self.payments.items():
+            if str(pay["id"]) == str(transaction_id):
+                return ref
+        return None
 
-    def verify(self, reference: str) -> dict:
-        self.calls.append(reference)
-        if self.on_verify:
-            self.on_verify(reference)
-        if reference not in self.payments:
+    def refund(self, transaction_id, amount_naira=None) -> dict:
+        if self.refund_error:
+            raise ApiError(502, self.refund_error)
+        ref = self._ref_for_id(transaction_id)
+        if ref is None:
+            raise ApiError(502, "Flutterwave did not accept the refund.")
+        self.refunds.append((ref, amount_naira))
+        return {"id": 555 + len(self.refunds), "tx_ref": ref, "amount": amount_naira}
+
+    def verify(self, transaction_id) -> dict:
+        ref = self._ref_for_id(transaction_id)
+        if ref is None:
             raise ApiError(400, "We could not find this payment. Please contact us if you were charged.")
-        return self.payments[reference]
+        self.calls.append(ref)
+        if self.on_verify:
+            self.on_verify(ref)
+        return {**self.payments[ref], "tx_ref": ref}
+
 
 
 def paid(amount_naira: int, *, pid: int = 1, channel: str = "card") -> dict:
-    return {"id": pid, "status": "success", "amount": amount_naira * 100, "currency": "NGN", "channel": channel}
+    """A successful Flutterwave transaction, in naira."""
+    return {"id": pid, "status": "successful", "amount": amount_naira, "currency": "NGN", "payment_type": channel}
 
 
 class StorageFake:
@@ -130,7 +142,7 @@ def app(migrated):
     application.state.pool = pool
     application.state.mailer = OutboxMailer()
     application.state.storage = Storage("https://supa.test", "service-key", transport=storage_fake.transport())
-    application.state.paystack = FakePaystack()
+    application.state.flutterwave = FakeFlutterwave()
     application.state.storage_fake = storage_fake
     application.state.uploads = storage_fake.uploads
     with pool.connection() as conn:
