@@ -1,4 +1,4 @@
-"""Turns a verified Paystack payment into an order. Idempotent per reference."""
+"""Turns a verified Flutterwave payment into an order. Idempotent per reference."""
 from __future__ import annotations
 
 import logging
@@ -48,18 +48,18 @@ def transaction_json(row: dict, order_number: str | None = None) -> dict:
 
 
 def record_transaction(conn: Connection, *, reference: str, email: str, amount_naira: int,
-                       status: str, channel: str | None, paystack_id: str | None,
+                       status: str, channel: str | None, provider_id: str | None,
                        order_id=None) -> dict:
     """Insert or update a transaction by reference (never duplicates)."""
     return conn.execute(
-        """insert into transactions (reference, order_id, customer_email, amount_naira, status, channel, paystack_id)
-           values (%s, %s, %s, %s, %s, %s, %s)
+        """insert into transactions (reference, order_id, customer_email, amount_naira, status, channel, provider_id, provider)
+           values (%s, %s, %s, %s, %s, %s, %s, 'flutterwave')
            on conflict (reference) do update set
              status = case when transactions.status = 'Successful' then transactions.status else excluded.status end,
              order_id = coalesce(transactions.order_id, excluded.order_id),
-             paystack_id = coalesce(excluded.paystack_id, transactions.paystack_id)
+             provider_id = coalesce(excluded.provider_id, transactions.provider_id)
            returning *""",
-        (reference, order_id, email, amount_naira, status, channel, paystack_id),
+        (reference, order_id, email, amount_naira, status, channel, provider_id),
     ).fetchone()
 
 
@@ -82,8 +82,8 @@ def _decrement_stock(conn: Connection, line: dict) -> None:
 
 
 def create_order(conn: Connection, mailer: Mailer, *, reference: str, quote: Quote,
-                 customer: dict | None, payer: dict, paystack_channel: str,
-                 paystack_id: str | None) -> tuple[dict, dict, str | None]:
+                 customer: dict | None, payer: dict, payment_channel: str,
+                 provider_id: str | None) -> tuple[dict, dict, str | None]:
     """Creates the order, stock movements, redemption and transaction. Returns (order, txn, guest_token)."""
     guest_token = None
     guest_hash = None
@@ -112,7 +112,7 @@ def create_order(conn: Connection, mailer: Mailer, *, reference: str, quote: Quo
             payer["delivery_type"], quote.zone_name, address_text, payer.get("note", ""),
             quote.subtotal, quote.discount_code, quote.discount,
             quote.delivery_fee - quote.delivery_discount, quote.paystack_fee,
-            quote.total, paystack_channel, True, guest_hash, quote.weight_grams,
+            quote.total, payment_channel, True, guest_hash, quote.weight_grams,
         ),
     ).fetchone()
 
@@ -139,7 +139,7 @@ def create_order(conn: Connection, mailer: Mailer, *, reference: str, quote: Quo
 
     txn = record_transaction(
         conn, reference=reference, email=payer["email"], amount_naira=quote.total,
-        status="Successful", channel=paystack_channel, paystack_id=paystack_id, order_id=order["id"],
+        status="Successful", channel=payment_channel, provider_id=provider_id, order_id=order["id"],
     )
     return order, txn, guest_token
 
