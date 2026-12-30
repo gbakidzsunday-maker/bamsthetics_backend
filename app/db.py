@@ -50,7 +50,7 @@ SEED_SETTINGS = {
     "customerPaysFee": True, "paystackFeePercent": 0.015, "paystackFeeFlat": 100,
     "paystackFeeFlatWaivedBelow": 2500, "paystackFeeCap": 2000, "lowStockThreshold": 3,
     "returnWindowDays": 3, "refundApprovalDays": 2, "faultReportHours": 48,
-    "paystackFeeInfoNote": "This fee is charged by Paystack, our payment provider, to process your payment.",
+    "paystackFeeInfoNote": "This fee is charged by Flutterwave, our payment provider, to process your payment.",
 }
 SEED_ZONES = [
     ("abeokuta-pickup", "Abeokuta Studio Pickup", "Ibara / Oke-Ilewo, Abeokuta", 0, "Ready same day (Mon–Sat)", False),
