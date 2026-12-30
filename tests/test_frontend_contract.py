@@ -18,7 +18,7 @@ def _make_product(admin, url, name, price, category=None, visible=True, weight=5
 def _delivered_order(client, app, shop, ref):
     """A paid, then delivered, order. Guests also get a tracking token back (logged-in customers do not)."""
     total = expected_total(12000, 1500)
-    app.state.paystack.payments[ref] = paid(total)
+    app.state.flutterwave.payments[ref] = paid(total)
     body = client.post("/checkout/verify", json=verify_body(ref, shop["product_id"])).json()
     shop["admin"].post(f"/admin/orders/{body['order']['orderNumber']}/status", json={"status": "Delivered"})
     return body["order"], body.get("trackingToken")
