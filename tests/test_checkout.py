@@ -1,6 +1,4 @@
-"""Checkout end to end: totals, promo codes, Paystack verification, stock, idempotency, webhooks, tracking."""
-import hashlib
-import hmac
+"""Checkout end to end: totals, promo codes, Flutterwave verification, stock, idempotency, webhooks, tracking."""
 import json
 
 
@@ -54,7 +52,7 @@ def test_out_of_stock_and_bad_quantity_are_refused(client, shop):
 def test_guest_checkout_creates_order_once_and_decrements_stock(client, app, shop):
     ref = "PSK_guest_1"
     total = expected_total(12000, 1500)
-    app.state.paystack.payments[ref] = paid(total)
+    app.state.flutterwave.payments[ref] = paid(total)
 
     res = client.post("/checkout/verify", json=verify_body(ref, shop["product_id"]))
     assert res.status_code == 200, res.text
@@ -62,12 +60,12 @@ def test_guest_checkout_creates_order_once_and_decrements_stock(client, app, sho
     assert order["orderNumber"].startswith("BAM") and order["status"] == "Paid"
     assert order["totalNaira"] == total
     assert res.json()["trackingToken"]
-    assert app.state.paystack.calls == [ref]
+    assert app.state.flutterwave.calls == [ref]
 
     # Same reference again: same order, Paystack not asked again, stock not taken twice.
     again = client.post("/checkout/verify", json=verify_body(ref, shop["product_id"]))
     assert again.json()["order"]["orderNumber"] == order["orderNumber"]
-    assert app.state.paystack.calls == [ref]
+    assert app.state.flutterwave.calls == [ref]
 
     stock = shop["admin"].get("/admin/products").json()["products"][0]["variantStock"]["Blush"]
     assert stock == 4
@@ -79,7 +77,7 @@ def test_guest_checkout_creates_order_once_and_decrements_stock(client, app, sho
 
 def test_amount_mismatch_is_refused_and_recorded(client, app, shop):
     ref = "PSK_wrong_amount"
-    app.state.paystack.payments[ref] = paid(100)  # customer paid far less than the total
+    app.state.flutterwave.payments[ref] = paid(100)  # customer paid far less than the total
     res = client.post("/checkout/verify", json=verify_body(ref, shop["product_id"]))
     assert res.status_code == 400
     assert "total changed" in res.json()["error"]
@@ -91,8 +89,8 @@ def test_amount_mismatch_is_refused_and_recorded(client, app, shop):
 
 def test_failed_payment_is_recorded_not_ordered(client, app, shop):
     ref = "PSK_failed"
-    app.state.paystack.payments[ref] = {"id": 9, "status": "failed", "amount": 0, "currency": "NGN"}
-    res = client.post("/checkout/verify", json=verify_body(ref, shop["product_id"]))
+    app.state.flutterwave.payments[ref] = {"id": 9, "status": "failed", "amount": 0, "currency": "NGN"}
+    res = client.post("/checkout/verify", json=verify_body(ref, shop["product_id"], transaction_id="9"))
     assert res.status_code == 400
     with app.state.pool.connection() as conn:
         assert conn.execute("select status from transactions where reference = %s", (ref,)).fetchone()["status"] == "Failed"
@@ -117,7 +115,7 @@ def test_stock_sold_out_during_payment_keeps_payment_and_refuses_order(client, a
 
     monkeypatch.setattr(checkout_module, "build_quote", build_then_sell_out)
     ref = "PSK_race"
-    app.state.paystack.payments[ref] = paid(expected_total(12000, 1500))
+    app.state.flutterwave.payments[ref] = paid(expected_total(12000, 1500))
     res = client.post("/checkout/verify", json=verify_body(ref, shop["product_id"]))
     assert res.status_code == 409
     assert "refund or replacement" in res.json()["error"]
@@ -131,7 +129,7 @@ def test_stock_sold_out_during_payment_keeps_payment_and_refuses_order(client, a
 def test_one_use_promo_cannot_be_reused_by_same_email(client, app, shop):
     ref = "PSK_promo_1"
     total = expected_total(12000, 1500, discount=1200)
-    app.state.paystack.payments[ref] = paid(total)
+    app.state.flutterwave.payments[ref] = paid(total)
     ok = client.post("/checkout/verify", json=verify_body(ref, shop["product_id"], discountCode="WELCOME10"))
     assert ok.status_code == 200, ok.text
     again = client.post("/checkout/validate", json={
@@ -142,30 +140,32 @@ def test_one_use_promo_cannot_be_reused_by_same_email(client, app, shop):
 
 
 def test_webhook_rejects_bad_signature_and_records_good_one(client, app):
-    secret = get_settings().paystack_secret_key
-    event = {"event": "charge.success", "data": {"id": 77, "reference": "PSK_hook", "amount": 13500 * 100,
-                                                 "channel": "card", "customer": {"email": "Hook@Example.com"}}}
+    secret = get_settings().flutterwave_secret_hash
+    event = {"event": "charge.completed", "data": {"id": 77, "tx_ref": "PSK_hook", "status": "successful",
+                                                   "amount": 13500, "currency": "NGN", "payment_type": "card",
+                                                   "customer": {"email": "Hook@Example.com"}}}
     raw = json.dumps(event).encode()
-    bad = client.post("/webhooks/paystack", content=raw, headers={"x-paystack-signature": "nope"})
+    bad = client.post("/webhooks/flutterwave", content=raw, headers={"verif-hash": "nope"})
     assert bad.status_code == 401
 
-    sig = hmac.new(secret.encode(), raw, hashlib.sha512).hexdigest()
-    good = client.post("/webhooks/paystack", content=raw, headers={"x-paystack-signature": sig})
+    good = client.post("/webhooks/flutterwave", content=raw, headers={"verif-hash": secret})
     assert good.status_code == 200
     with app.state.pool.connection() as conn:
-        row = conn.execute("select status, customer_email from transactions where reference = 'PSK_hook'").fetchone()
+        row = conn.execute("select status, customer_email, provider from transactions where reference = 'PSK_hook'").fetchone()
         assert row["status"] == "Successful" and row["customer_email"] == "hook@example.com"
+        assert row["provider"] == "flutterwave"
 
 
 def test_later_verify_attaches_order_to_webhook_transaction(client, app, shop):
     ref = "PSK_hook_then_verify"
     total = expected_total(12000, 1500)
-    secret = get_settings().paystack_secret_key
-    raw = json.dumps({"event": "charge.success", "data": {"id": 5, "reference": ref, "amount": total * 100,
-                                                          "channel": "card", "customer": {"email": "ada@example.com"}}}).encode()
-    sig = hmac.new(secret.encode(), raw, hashlib.sha512).hexdigest()
-    client.post("/webhooks/paystack", content=raw, headers={"x-paystack-signature": sig})
-    app.state.paystack.payments[ref] = paid(total)
+    secret = get_settings().flutterwave_secret_hash
+    raw = json.dumps({"event": "charge.completed", "data": {"id": 5, "tx_ref": ref, "status": "successful",
+                                                            "amount": total, "currency": "NGN",
+                                                            "payment_type": "card",
+                                                            "customer": {"email": "ada@example.com"}}}).encode()
+    client.post("/webhooks/flutterwave", content=raw, headers={"verif-hash": secret})
+    app.state.flutterwave.payments[ref] = paid(total)
     res = client.post("/checkout/verify", json=verify_body(ref, shop["product_id"]))
     assert res.status_code == 200
     with app.state.pool.connection() as conn:
@@ -175,7 +175,7 @@ def test_later_verify_attaches_order_to_webhook_transaction(client, app, shop):
 
 def test_guest_tracking_needs_the_token_and_hides_contact_details(client, app, shop):
     ref = "PSK_track"
-    app.state.paystack.payments[ref] = paid(expected_total(12000, 1500))
+    app.state.flutterwave.payments[ref] = paid(expected_total(12000, 1500))
     res = client.post("/checkout/verify", json=verify_body(ref, shop["product_id"]))
     order_number, token = res.json()["order"]["orderNumber"], res.json()["trackingToken"]
 
@@ -199,7 +199,7 @@ def test_unverified_customer_cannot_check_out(client, app, shop, make_client):
 
 def test_admin_status_change_emails_customer_and_keeps_history(client, app, shop):
     ref = "PSK_status"
-    app.state.paystack.payments[ref] = paid(expected_total(12000, 1500))
+    app.state.flutterwave.payments[ref] = paid(expected_total(12000, 1500))
     order = client.post("/checkout/verify", json=verify_body(ref, shop["product_id"])).json()["order"]
     res = shop["admin"].post(f"/admin/orders/{order['orderNumber']}/status", json={
         "status": "Shipped", "publicMessage": "Dispatched with GIGL, tracking GL-123.",
@@ -214,7 +214,17 @@ def test_admin_status_change_emails_customer_and_keeps_history(client, app, shop
 
 def test_unknown_order_status_is_rejected(client, app, shop):
     ref = "PSK_status_bad"
-    app.state.paystack.payments[ref] = paid(expected_total(12000, 1500))
+    app.state.flutterwave.payments[ref] = paid(expected_total(12000, 1500))
     order = client.post("/checkout/verify", json=verify_body(ref, shop["product_id"])).json()["order"]
     res = shop["admin"].post(f"/admin/orders/{order['orderNumber']}/status", json={"status": "Teleported"})
     assert res.status_code == 400
+
+
+def test_payment_for_another_order_is_rejected(client, app, shop):
+    """A genuine payment for one reference cannot unlock an order with a different reference."""
+    total = expected_total(12000, 1500)
+    app.state.flutterwave.payments["PSK_other_order"] = paid(total)
+    res = client.post("/checkout/verify", json=verify_body("PSK_my_order", shop["product_id"]))
+    assert res.status_code == 400 and "does not match your order" in res.json()["error"]
+    with app.state.pool.connection() as conn:
+        assert conn.execute("select 1 from orders where reference = 'PSK_my_order'").fetchone() is None
