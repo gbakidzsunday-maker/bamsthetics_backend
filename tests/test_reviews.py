@@ -4,7 +4,7 @@ from tests.helpers import expected_total, verify_body
 
 
 def _delivered_order(client, app, shop, ref="PSK_review"):
-    app.state.paystack.payments[ref] = paid(expected_total(12000, 1500))
+    app.state.flutterwave.payments[ref] = paid(expected_total(12000, 1500))
     order = client.post("/checkout/verify", json=verify_body(ref, shop["product_id"])).json()["order"]
     shop["admin"].post(f"/admin/orders/{order['orderNumber']}/status", json={"status": "Delivered"})
     return order["orderNumber"]
@@ -19,7 +19,7 @@ def _review(order_number, **overrides):
 
 def test_review_needs_a_delivered_order_for_this_product(client, app, shop):
     ref = "PSK_not_yet"
-    app.state.paystack.payments[ref] = paid(expected_total(12000, 1500))
+    app.state.flutterwave.payments[ref] = paid(expected_total(12000, 1500))
     order = client.post("/checkout/verify", json=verify_body(ref, shop["product_id"])).json()["order"]
     res = client.post(f"/products/{shop['product_id']}/reviews", json=_review(order["orderNumber"]))
     assert res.status_code == 403  # order is only Paid, not Delivered
