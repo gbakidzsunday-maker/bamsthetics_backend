@@ -1,4 +1,7 @@
-"""Paystack fee rule. Must give the same numbers as calculatePaystackFee() in the frontend."""
+"""Processing fee rule (the customer pays it). Must give the same numbers as calculatePaystackFee() in the frontend.
+
+The setting names keep their original paystack* keys so existing owner settings still apply.
+"""
 from __future__ import annotations
 
 import math
