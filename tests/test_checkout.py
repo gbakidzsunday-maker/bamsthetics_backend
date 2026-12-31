@@ -228,3 +228,23 @@ def test_payment_for_another_order_is_rejected(client, app, shop):
     assert res.status_code == 400 and "does not match your order" in res.json()["error"]
     with app.state.pool.connection() as conn:
         assert conn.execute("select 1 from orders where reference = 'PSK_my_order'").fetchone() is None
+
+
+def test_someone_else_with_the_reference_cannot_see_the_order(client, app, shop):
+    """A reference on its own does not open an order: the buyer's email or sign-in is needed."""
+    ref = "PSK_private_1"
+    total = expected_total(12000, 1500)
+    app.state.flutterwave.payments[ref] = paid(total)
+    placed = client.post("/checkout/verify", json=verify_body(ref, shop["product_id"]))
+    assert placed.status_code == 200, placed.text
+    order_number = placed.json()["order"]["orderNumber"]
+
+    # Same reference, different email, no sign-in: refused, and no order details are returned.
+    snoop = client.post("/checkout/verify", json=verify_body(ref, shop["product_id"], email="mallory@example.com"))
+    assert snoop.status_code == 404
+    assert order_number not in snoop.text
+    assert "ada@example.com" not in snoop.text
+
+    # The buyer's own email still gets the order back.
+    retry = client.post("/checkout/verify", json=verify_body(ref, shop["product_id"]))
+    assert retry.status_code == 200 and retry.json()["order"]["orderNumber"] == order_number
