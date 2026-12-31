@@ -88,9 +88,19 @@ def verify_checkout(body: VerifyIn, customer: dict | None = Depends(get_optional
                     mailer=Depends(get_mailer)):
     _require_verified(customer)
 
-    # Idempotent: the same reference always returns the same order.
+    # Idempotent: the same buyer retrying gets the same order back. The reference alone is not
+    # enough: the caller must be the signed-in customer who placed the order, or give the email
+    # used at checkout. Anyone else gets "not found", so no order details leak.
     existing = conn.execute("select * from orders where reference = %s", (body.reference,)).fetchone()
     if existing:
+        same_customer = (
+            customer is not None
+            and existing["customer_id"] is not None
+            and str(customer["id"]) == str(existing["customer_id"])
+        )
+        same_email = (existing["email"] or "").lower() == body.email.strip().lower()
+        if not (same_customer or same_email):
+            raise ApiError(404, "We could not find that order.")
         txn = conn.execute("select * from transactions where reference = %s", (body.reference,)).fetchone()
         return {"order": serialize_order(conn, existing), "transaction": transaction_json(txn, existing["order_number"])}
 
